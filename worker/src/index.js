@@ -91,7 +91,7 @@ async function cached(ctx, key, ttlS, produce) {
  * Returns { written, board }.
  */
 export async function refreshBoard(env, date) {
-  const { dep, arr } = await fetchBoard(date);
+  const { dep, arr } = await fetchBoard(date, env);
   const hash = await sha256(JSON.stringify({ dep, arr }));
   const prev = await env.BOARD_KV.get(boardKey(date), "json");
   const now = Date.now();
@@ -245,7 +245,7 @@ async function handleBoard(request, env, ctx, url) {
   // writes), flagged stale so the page says the data may be slightly old.
   try {
     const body = await cached(ctx, `board-live-${date}`, OTHER_DATE_CACHE_S, async () => {
-      const { dep, arr } = await fetchBoard(date);
+      const { dep, arr } = await fetchBoard(date, env);
       return present({ date, updatedAt: Date.now(), dep, arr }, { source: "live" });
     });
     rememberGood(date, body);

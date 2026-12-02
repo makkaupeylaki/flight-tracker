@@ -13,7 +13,7 @@ Pages (web/) ──► GET /api/board[?airport=xsp]  ◄────────
 
 | Path | What |
 | --- | --- |
-| `worker/src/changi.js` | **All** Changi data-source logic (endpoint, headers, query, paging, normalisation). Swap this one file for the official developer-portal API later. |
+| `worker/src/changi.js` | **All** Changi data-source logic (endpoint, headers, query, paging, normalisation; the API key comes from the `CHANGI_API_KEY` Worker secret). Swap this one file for the official developer-portal API later. |
 | `worker/src/seletar.js` | Seletar (XSP) board: fetch with retries, normalise, one KV snapshot for yesterday/today/tomorrow. |
 | `worker/src/traffic.js` | ADS-B proxy by map area or callsign (adsb.lol, falls back to airplanes.live). |
 | `worker/src/index.js` | Cron handler, KV caching, `/api/board`, `/api/traffic`, CORS. |
@@ -68,25 +68,31 @@ npm install
 npx wrangler kv namespace create BOARD_KV
 #    -> replace id = "000…000" under [[kv_namespaces]] with the printed id, commit it.
 
-# 2. Deploy the Worker (also registers the */5 cron)
+# 2. One-time: store the Changi API key as a Worker secret
+npx wrangler secret put CHANGI_API_KEY   # never commit it; it is only read from env.CHANGI_API_KEY
+
+# 3. Deploy the Worker (also registers the */5 cron)
 npx wrangler deploy
 #    -> note the URL, e.g. https://changi-board.<subdomain>.workers.dev
 
-# 3. Point the frontend at it: edit web/config.js
+# 4. Point the frontend at it: edit web/config.js
 #    window.CHANGI_API = "https://changi-board.<subdomain>.workers.dev";
 
-# 4. Deploy the frontend to Pages
+# 5. Deploy the frontend to Pages
 cd ..
 npx wrangler pages deploy web --project-name changi-board
 #    (or connect the GitHub repo in the Pages dashboard: build command empty, output directory "web")
 
-# 5. Optional: lock CORS to the Pages origin
+# 6. Optional: lock CORS to the Pages origin
 #    set ALLOWED_ORIGINS = "https://changi-board.pages.dev" in worker/wrangler.toml, redeploy the Worker.
 ```
 
 Check it: `curl https://changi-board.<subdomain>.workers.dev/api/board | head -c 400`.
 
 ## Local development
+
+Put `CHANGI_API_KEY=...` in `worker/.dev.vars` (git-ignored; copy `worker/.dev.vars.example`) before
+`npm run dev`. Never commit it; it is only read from env.
 
 ```sh
 cd worker && npm install && npm run dev        # Worker on http://localhost:8787
@@ -117,6 +123,8 @@ npm test                                       # unit tests
 - `scheduled_date` is a cursor start, not a filter. With `prev: "true"` it returns the day *before*, so the Worker
   asks for `scheduled_date = D+1, prev = "true"` to get the whole of day D in one or two pages.
 - The WAF requires browser-like `Origin`, `Referer` and `User-Agent` headers.
+- The `x-api-key` is the public website key Changi's own site uses; it is kept in a Worker secret
+  (`CHANGI_API_KEY`) so it is not in the repo.
 
 ## Caveats
 

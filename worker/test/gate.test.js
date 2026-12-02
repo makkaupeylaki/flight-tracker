@@ -12,12 +12,12 @@ installCaches();
 const TEST_SECRET = "test-only-not-a-real-password";
 const H = 3600e3;
 
-const gatedEnv = () => ({ BOARD_KV: makeKV(), ALLOWED_ORIGINS: "https://flightlah.com", GATE_PASSWORD: TEST_SECRET });
+const gatedEnv = () => ({ BOARD_KV: makeKV(), ALLOWED_ORIGINS: "https://flightlah.com", GATE_PASSWORD: TEST_SECRET, CHANGI_API_KEY: "test-key" });
 const req = (path, { cookie, method = "GET", origin = "https://flightlah.com" } = {}) =>
   new Request(`https://flightlah.com${path}`, { method, headers: { ...(cookie ? { Cookie: cookie } : {}), Origin: origin } });
 
 test("gate off: no GATE_PASSWORD means no gate", async () => {
-  const env = { BOARD_KV: makeKV(), ALLOWED_ORIGINS: "*" };
+  const env = { BOARD_KV: makeKV(), ALLOWED_ORIGINS: "*", CHANGI_API_KEY: "test-key" };
   const res = await worker.fetch(req("/api"), env, makeCtx());
   assert.equal(res.status, 200);
   assert.equal((await res.json()).name, "changi-board");

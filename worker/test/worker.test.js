@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import worker, { refreshBoard } from "../src/index.js";
-import { normalise, sgtToday, addDays, gateBase, effectiveTs } from "../src/changi.js";
+import { normalise, sgtToday, addDays, gateBase, effectiveTs, fetchBoard } from "../src/changi.js";
 import { makeKV, installCaches, makeCtx } from "./harness.js";
 import { normaliseArea, normaliseCallsign, MAX_DIST_NM, fetchTraffic } from "../src/traffic.js";
 import { normaliseXsp, refreshSeletar, xspUrl, XSP_KEY } from "../src/seletar.js";
@@ -62,7 +62,7 @@ test("gate change ignores the hold-room L/R suffix and unpublished gates", () =>
 });
 
 test("board is sorted by the displayed (estimated, else scheduled) time", async () => {
-  const env = { BOARD_KV: makeKV() };
+  const env = { BOARD_KV: makeKV(), CHANGI_API_KEY: "test-key" };
   const at = (fn, st, ets) => ({ ...flight(fn, "1"), scheduled_time: st, estimated_timestamp: ets });
   mockChangi([
     at("SQ1", "07:00", `${today} 09:10`),          // retimed later
@@ -88,7 +88,7 @@ test("traffic areas are validated, rounded for caching and capped at 250 nm", ()
 });
 
 test("traffic: area and callsign lookups, fallback to airplanes.live, never KV", async () => {
-  const env = { BOARD_KV: makeKV() };
+  const env = { BOARD_KV: makeKV(), CHANGI_API_KEY: "test-key" };
   const ctx = makeCtx();
   const seen = [];
   globalThis.fetch = async (url) => {
@@ -113,7 +113,7 @@ test("traffic: area and callsign lookups, fallback to airplanes.live, never KV",
 });
 
 test("one bad flight (null airport_details + GraphQL error) doesn't fail the board", async () => {
-  const env = { BOARD_KV: makeKV() };
+  const env = { BOARD_KV: makeKV(), CHANGI_API_KEY: "test-key" };
   const good = flight("SQ1", "1");
   const bad = { ...flight("E97176", "1"), airport: "NLU", airport_details: null };
   globalThis.fetch = async () => Response.json({
@@ -126,7 +126,7 @@ test("one bad flight (null airport_details + GraphQL error) doesn't fail the boa
 });
 
 test("if a bad airport voids the whole page, retry without airport_details", async () => {
-  const env = { BOARD_KV: makeKV() };
+  const env = { BOARD_KV: makeKV(), CHANGI_API_KEY: "test-key" };
   const queries = [];
   globalThis.fetch = async (url, init) => {
     const q = JSON.parse(init.body).query;
@@ -142,7 +142,7 @@ test("if a bad airport voids the whole page, retry without airport_details", asy
 });
 
 test("other dates: Changi failure serves the last good board, flagged stale", async () => {
-  const env = { BOARD_KV: makeKV() };
+  const env = { BOARD_KV: makeKV(), CHANGI_API_KEY: "test-key" };
   const tmrw = addDays(today, 2); // a date no other test has cached
   globalThis.fetch = async () => Response.json({ data: { getFlights: { next_token: null, flights: [flight("SQ7", "2", "Scheduled", tmrw)] } } });
   const ok = await (await worker.fetch(new Request(`https://x/api/board?date=${tmrw}`), env, makeCtx())).json();
@@ -165,7 +165,7 @@ test("addDays crosses month boundaries", () => {
 });
 
 test("cron writes KV only when the board changes; keeps T4 and unassigned, drops unknown terminals and other dates", async () => {
-  const env = { BOARD_KV: makeKV() };
+  const env = { BOARD_KV: makeKV(), CHANGI_API_KEY: "test-key" };
   const ctx = makeCtx();
   mockChangi([
     flight("SQ1", "1"), flight("SQ4", "4"), flight("SQ5", ""), flight("SQ6", "9"),
@@ -186,7 +186,7 @@ test("cron writes KV only when the board changes; keeps T4 and unassigned, drops
 });
 
 test("on upstream failure /api/board serves stale KV data", async () => {
-  const env = { BOARD_KV: makeKV() };
+  const env = { BOARD_KV: makeKV(), CHANGI_API_KEY: "test-key" };
   const ctx = makeCtx();
   mockChangi([flight("SQ1", "1")]);
   await refreshBoard(env, today);
@@ -202,7 +202,7 @@ test("on upstream failure /api/board serves stale KV data", async () => {
 });
 
 test("rejects bad dates and unknown paths", async () => {
-  const env = { BOARD_KV: makeKV() };
+  const env = { BOARD_KV: makeKV(), CHANGI_API_KEY: "test-key" };
   const ctx = makeCtx();
   assert.equal((await worker.fetch(new Request("https://x/api/board?date=nope"), env, ctx)).status, 400);
   assert.equal((await worker.fetch(new Request("https://x/nope"), env, ctx)).status, 404);
@@ -269,7 +269,7 @@ test("seletar: rows map to the board's Flight shape", () => {
 });
 
 test("seletar: retries random 404s, sends a User-Agent, covers yesterday/today/tomorrow", async () => {
-  const env = { BOARD_KV: makeKV() };
+  const env = { BOARD_KV: makeKV(), CHANGI_API_KEY: "test-key" };
   const tries = new Map();
   const seen = mockSeletar((type, date) => {
     const k = `${type}${date}`;
@@ -296,7 +296,7 @@ test("seletar: retries random 404s, sends a User-Agent, covers yesterday/today/t
 });
 
 test("seletar: still failing after retries keeps the last good snapshot, flagged stale", async () => {
-  const env = { BOARD_KV: makeKV() };
+  const env = { BOARD_KV: makeKV(), CHANGI_API_KEY: "test-key" };
   const ctx = makeCtx();
   mockSeletar((type, date) => [xspRow("FY 3125", `${date} 09:10`, { REM_BLI: "Gate Open" })]);
   await refreshSeletar(env, { backoffMs: 0 });
@@ -325,7 +325,7 @@ test("seletar: still failing after retries keeps the last good snapshot, flagged
 });
 
 test("seletar: at most one KV write per run, only on change, plus a 30 min heartbeat", async () => {
-  const env = { BOARD_KV: makeKV() };
+  const env = { BOARD_KV: makeKV(), CHANGI_API_KEY: "test-key" };
   const realNow = Date.now;
   let clock = realNow();
   Date.now = () => clock;
@@ -355,7 +355,7 @@ test("seletar: at most one KV write per run, only on change, plus a 30 min heart
 });
 
 test("seletar API: only yesterday/today/tomorrow; an empty day is fine", async () => {
-  const env = { BOARD_KV: makeKV() };
+  const env = { BOARD_KV: makeKV(), CHANGI_API_KEY: "test-key" };
   mockSeletar((type, date) => (date === addDays(today, 1) ? [] : [xspRow("FY 3127", `${date} 11:20`)]));
   await refreshSeletar(env, { backoffMs: 0 });
   const bad = await worker.fetch(new Request(`https://x/api/board?airport=xsp&date=${addDays(today, 3)}`), env, makeCtx());
@@ -366,7 +366,7 @@ test("seletar API: only yesterday/today/tomorrow; an empty day is fine", async (
 });
 
 test("cron: Seletar every 5 min, Changi only on the 10-minute runs", async () => {
-  const env = { BOARD_KV: makeKV() };
+  const env = { BOARD_KV: makeKV(), CHANGI_API_KEY: "test-key" };
   let changi = 0, xsp = 0;
   globalThis.fetch = async (url) => {
     if (String(url).includes("seletarairport.com")) { xsp++; return Response.json([]); }
@@ -379,4 +379,26 @@ test("cron: Seletar every 5 min, Changi only on the 10-minute runs", async () =>
   ctx = makeCtx(); await worker.scheduled({ scheduledTime: at(10) }, env, ctx); await ctx.drain();
   assert.ok(changi > 0);
   assert.equal(xsp, 12);
+});
+
+// ---------------------------------------------------------------- API key (Worker secret)
+
+test("fetchBoard: without CHANGI_API_KEY it throws a clear error and makes no request", async () => {
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; throw new Error("must not be called"); };
+  for (const env of [{}, { CHANGI_API_KEY: "" }]) {
+    await assert.rejects(fetchBoard(today, env), /CHANGI_API_KEY secret is not set/);
+  }
+  assert.equal(calls, 0);
+});
+
+test("fetchBoard: the x-api-key header is env.CHANGI_API_KEY", async () => {
+  const keys = [];
+  globalThis.fetch = async (url, init) => {
+    keys.push(new Headers(init.headers).get("x-api-key"));
+    return Response.json({ data: { getFlights: { next_token: null, flights: [flight("SQ1", "3")] } } });
+  };
+  await fetchBoard(today, { CHANGI_API_KEY: "test-key" });
+  assert.ok(keys.length >= 2, "one request per direction at least");
+  assert.ok(keys.every((k) => k === "test-key"));
 });

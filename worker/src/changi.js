@@ -1,7 +1,7 @@
 // Changi flight data source.
 //
 // ALL knowledge of the upstream API lives in this file. The rest of the Worker
-// only calls `fetchBoard(date)` and gets back `{ dep: Flight[], arr: Flight[] }`
+// only calls `fetchBoard(date, env)` and gets back `{ dep: Flight[], arr: Flight[] }`
 // in the normalised shape documented below. To switch to the official Changi
 // developer-portal API later, rewrite this module and keep that contract.
 //
@@ -9,18 +9,20 @@
 // It can change or start blocking without notice.
 
 const ENDPOINT = "https://ca-appsync.lz.changiairport.com/graphql";
-const API_KEY = "da2-umfoldhfsnhh7e3zgbtyr3p6um";
 
+// The API key is the public website key changiairport.com itself uses. It is kept in
+// the Worker secret CHANGI_API_KEY (npx wrangler secret put CHANGI_API_KEY), not in
+// the repo; it is only read from env and never logged.
 // The WAF rejects requests that do not look like they come from the website.
-const HEADERS = {
+const buildHeaders = (env) => ({
   "Content-Type": "application/json",
-  "x-api-key": API_KEY,
+  "x-api-key": env.CHANGI_API_KEY,
   Origin: "https://www.changiairport.com",
   Referer: "https://www.changiairport.com/en/fly/flight-information/departures.html",
   "User-Agent":
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36",
   Accept: "application/json",
-};
+});
 
 // Terminals this app shows. The feed labels them "1"-"4". Flights whose
 // terminal isn't assigned yet (an empty string, common for later arrivals)
@@ -76,10 +78,10 @@ class ChangiError extends Error {
  * missing airport name) must not sink the whole board, so partial data is
  * used and the errors are only logged. Throws only when there's no list.
  */
-async function gql(query) {
+async function gql(query, env) {
   const res = await fetch(ENDPOINT, {
     method: "POST",
-    headers: HEADERS,
+    headers: buildHeaders(env),
     body: JSON.stringify({ query }),
   });
   if (!res.ok) throw new ChangiError(`Changi API HTTP ${res.status}`);
@@ -109,7 +111,7 @@ const isAirportDetailError = (e) =>
  * `scheduled_date`. So the cheapest way to get the complete day D is
  * `scheduled_date = D + 1, prev = "true"`, then keep only flights dated D.
  */
-async function fetchDirection(direction, date) {
+async function fetchDirection(direction, date, env) {
   const flights = [];
   let token = null;
   for (let page = 0; page < MAX_PAGES; page++) {
@@ -123,13 +125,13 @@ async function fetchDirection(direction, date) {
     const q = (fields) => `query { getFlights(${args.join(", ")}) { next_token flights { ${fields} } } }`;
     let data;
     try {
-      data = await gql(q(FIELDS));
+      data = await gql(q(FIELDS), env);
     } catch (e) {
       // If a bad airport record ever voids the whole page, retry without
       // airport details; cities then fall back to the airport code.
       if (!isAirportDetailError(e)) throw e;
       console.warn(`Changi API: retrying ${direction} ${date} page ${page + 1} without airport_details`);
-      data = await gql(q(FIELDS.replace(AIRPORT_FIELDS, "")));
+      data = await gql(q(FIELDS.replace(AIRPORT_FIELDS, "")), env);
     }
     const batch = data.flights || [];
     flights.push(...batch);
@@ -244,8 +246,9 @@ function prepare(raw) {
 }
 
 /** Fetch the full board (terminals 1-4 plus unassigned) for a date. Throws on upstream failure. */
-export async function fetchBoard(date) {
-  const [dep, arr] = await Promise.all([fetchDirection("DEP", date), fetchDirection("ARR", date)]);
+export async function fetchBoard(date, env) {
+  if (!env || !env.CHANGI_API_KEY) throw new ChangiError("CHANGI_API_KEY secret is not set");
+  const [dep, arr] = await Promise.all([fetchDirection("DEP", date, env), fetchDirection("ARR", date, env)]);
   if (dep.length === 0 && arr.length === 0) throw new Error("Changi API returned no flights");
   return { dep: prepare(dep), arr: prepare(arr) };
 }
